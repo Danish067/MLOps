@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: Types
+        run: uv run mypy
+      - name: Tests
+        run: uv run pytest
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -t predmaint:2 .
+      - name: Smoke test
+        # The CLI starts, and the serving, edge and twin modules import with the image's dependencies alone.
+        run: |
+          docker run --rm predmaint:2 --help
+          docker run --rm --entrypoint python predmaint:2 -c \
+            "import predmaint.serving.api, predmaint.edge.gateway, predmaint.edge.simulator, predmaint.twin.aas"
+      - name: Dashboard
+        run: docker build -t predmaint-dashboard:2 frontend  # npm ci, strict typecheck and production build
+      - name: Compose file
+        run: docker compose --profile plant config -q
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the whole history, not only the last commit
+      - name: Scan every commit for secrets
+        run: >
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1
+          git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
